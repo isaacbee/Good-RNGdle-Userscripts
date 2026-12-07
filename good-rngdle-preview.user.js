@@ -88,7 +88,7 @@
         .greg-preview-badge {
             background-color: #141416;
             border-color: none;
-            color: color-mix(in oklab, var(--fgcolor) 85%, white);
+            color: color-mix(in oklab, var(--fgcolor) 75%, white);
             padding: 4px;
             border-radius: 4px;
         }
