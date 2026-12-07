@@ -47,7 +47,6 @@
         #grng-preview-panel {
             display: flex;
             box-sizing: border-box;
-            max-height: 40vh;
             margin-top: 10px;
             overflow: auto;
             text-align: left;
@@ -60,7 +59,7 @@
             box-sizing: border-box;
             width: 100%;
             min-width: 0;
-            padding: 10px;
+            padding: 8px;
             border: 1px solid #fff;
             border-radius: 6px;
             background: rgba(0, 0, 0, 0.35);
@@ -80,18 +79,32 @@
             list-style: none;
         }
         .grng-preview-card li {
-            display: inline;
             margin: 1px 2px;
             white-space: normal;
             overflow-wrap: anywhere;
             word-break: break-word;
         }
-        .grng-preview-card li:not(:last-child)::after {
-            content: " |";
-            color: #fff;
+        .greg-preview-badge-new { border: 1px solid white; }
+        .greg-preview-badge {
+            background-color: #141416;
+            border-color: none;
+            color: color-mix(in oklab, var(--fgcolor) 85%, white);
+            padding: 4px;
+            border-radius: 4px;
         }
+        .greg-preview-badge-trash { --fgcolor: gray; }
+        .greg-preview-badge-common { --fgcolor: white; }
+        .greg-preview-badge-uncommon { --fgcolor: green; background-color: rgba(0, 128, 0, 0.25); }
+        .greg-preview-badge-rare { --fgcolor: blue; background-color: rgba(0, 0, 255, 0.25); }
+        .greg-preview-badge-epic { --fgcolor: purple; background-color: rgba(128, 0, 128, 0.25); }
+        .greg-preview-badge-unique { --fgcolor: orange; background-color: rgba(255, 128, 0, 0.25); }
+        .greg-preview-badge-mythic { --fgcolor: red; background-color: rgba(255, 0, 0, 0.25); }
+        .greg-preview-badge-legendary { --fgcolor: yellow; text-shadow: 0 0 1px black, 0 0 2px black, 0 0 4px black, 0 0 8px black; background-color: rgba(0, 0, 0, 0.25); }
+        .greg-preview-badge-unreal { --fgcolor: cyan; text-shadow: 0 0 1px blue, 0 0 2px blue, 0 0 4px blue, 0 0 8px blue; background-color: rgba(0, 0, 64, 0.5); }
     `;
     document.head.append(style);
+    document.documentElement.style.setProperty('overflow-y', 'auto', 'important');
+    document.body.style.setProperty('overflow-y', 'auto', 'important');
 
     const previewRoot = document.createElement("section");
     previewRoot.id = "grng-preview";
@@ -179,7 +192,7 @@
             previewCard.style.marginRight = `${gap}px`;
             const badgeList = previewCard.querySelector("ul");
             if (badgeList) {
-                const fontSize = Math.min(16, Math.max(10, rect.width * 0.070));
+                const fontSize = Math.min(14, Math.max(10, rect.width * 0.070));
                 badgeList.style.fontSize = `${fontSize}px`;
             }
         });
@@ -193,7 +206,7 @@
         candidates.forEach((candidate, index) => {
             const card = document.createElement("article");
             card.className = "grng-preview-card";
-            
+
             const rarityData = typeof RARITY === "undefined" ? {} : RARITY;
             const badgeData = typeof BADGES === "undefined" ? {} : BADGES;
 
@@ -202,16 +215,16 @@
                     ? window.getRarity(candidate.ep)
                     : "unknown";
             const rarityColor = rarityData[rarityName]?.color;
-            
+
             // Create the heading element for the card: number with rarity color.
             const heading = document.createElement("h2");
             heading.textContent = `${String(candidate.number ?? "Unknown")}`;
             if (typeof rarityColor === "number") {
-                heading.style.color = `#${rarityColor.toString(16).padStart(6, "0")}`;
+                heading.style.color = `color-mix(in oklab, #${rarityColor.toString(16).padStart(6, "0")} 85%, white)`;
                 heading.style.fontSize = "30px";
             }
             card.append(heading);
-            
+
             // Create the EP section for the card: EP value with rarity color and info about hidden rarity.
             const ep = document.createElement("p");
             const epValue = candidate.ep;
@@ -219,7 +232,7 @@
                 ? new Intl.NumberFormat().format(epValue)
                 : "∞"} EP${candidate.rarityHidden ? " (hidden)" : ""}`;
             if (typeof rarityColor === "number") {
-                ep.style.color = `#${rarityColor.toString(16).padStart(6, "0")}`;
+                ep.style.color = `color-mix(in oklab, #${rarityColor.toString(16).padStart(6, "0")} 85%, white)`;
             }
             card.append(ep);
 
@@ -239,7 +252,7 @@
                     color: typeof rarityInfo?.color === "number"
                         ? `#${rarityInfo.color.toString(16).padStart(6, "0")}`
                         : "#fff",
-                    isNew: !Object.keys(data.users[user.id].badge_types_collected.ever).includes(name)
+                    isNew: !Object.keys(data.users[data.id].badge_types_collected.ever).includes(name)
                 };
             }).sort((a, b) =>
                 b.rarityIndex - a.rarityIndex ||
@@ -253,6 +266,7 @@
             } else {
                 badgeHeading.textContent = `${badges.length} Badges:`;
             }
+            badgeHeading.style.fontSize = "0.8em";
             card.append(badgeHeading);
 
             if (badges.length === 0) {
@@ -264,11 +278,10 @@
                 for (const badge of badges) {
                     const item = document.createElement("li");
                     item.textContent = badge.name;
-                    item.style.color = badge.color;
+                    item.classList.add(`greg-preview-badge-${badge.rarity}`);
+                    item.classList.add(`greg-preview-badge`);
                     if (badge.isNew) {
-                        //item.style.textDecoration = "underline";
-                        item.style.fontWeight = "bold";
-                        item.style.fontStyle = "italic";
+                        item.classList.add(`greg-preview-badge-new`);
                     }
                     list.append(item);
                 }
@@ -341,7 +354,7 @@
         const candidates = Array.isArray(response?.state) ? response.state : getCurrentCandidates();
         if ((action === "roll" || action === "reroll") && Array.isArray(candidates)) {
             const delay = action === "roll" ? 3000 : 1500;
-            
+
             // Schedule the preview rendering after a delay.
             previewTimer = setTimeout(() => {
                 if (requestId === latestRequest) renderCandidates(candidates);
