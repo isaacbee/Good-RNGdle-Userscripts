@@ -185,11 +185,10 @@
         });
     }
 
-    // Build the preview cards from card data and keep the details collapsed initially.
+    // Build the preview cards from card data.
     function renderCandidates(candidates) {
         lastCandidates = candidates;
         panel.replaceChildren();
-        hidePreviewInfo();
 
         candidates.forEach((candidate, index) => {
             const card = document.createElement("article");
@@ -239,7 +238,8 @@
                     eep: badgeInfo?.eep ?? 0,
                     color: typeof rarityInfo?.color === "number"
                         ? `#${rarityInfo.color.toString(16).padStart(6, "0")}`
-                        : "#fff"
+                        : "#fff",
+                    isNew: !Object.keys(data.users[user.id].badge_types_collected.ever).includes(name)
                 };
             }).sort((a, b) =>
                 b.rarityIndex - a.rarityIndex ||
@@ -247,7 +247,12 @@
                 a.name.localeCompare(b.name)
             );
             const badgeHeading = document.createElement("p");
-            badgeHeading.textContent = `Badges (${badges.length}):`;
+            const newBadgeCount = badges.filter(b => b.isNew).length;
+            if (newBadgeCount > 0) {
+                badgeHeading.textContent = `${badges.length} Badges (${newBadgeCount} new):`;
+            } else {
+                badgeHeading.textContent = `${badges.length} Badges:`;
+            }
             card.append(badgeHeading);
 
             if (badges.length === 0) {
@@ -260,6 +265,11 @@
                     const item = document.createElement("li");
                     item.textContent = badge.name;
                     item.style.color = badge.color;
+                    if (badge.isNew) {
+                        //item.style.textDecoration = "underline";
+                        item.style.fontWeight = "bold";
+                        item.style.fontStyle = "italic";
+                    }
                     list.append(item);
                 }
                 card.append(list);
@@ -271,6 +281,32 @@
         previewRoot.hidden = candidates.length === 0;
         toggle.hidden = candidates.length === 0;
         alignPreviewCards(candidates);
+    }
+
+    function getCurrentCandidates() {
+        if (typeof data !== "undefined" && Array.isArray(data?.state)) return data.state;
+        return null;
+    }
+
+    let startupStateTimer;
+    function restoreCurrentCandidates() {
+        const candidates = getCurrentCandidates();
+        if (!candidates?.length) return false;
+        clearInterval(startupStateTimer);
+        startupStateTimer = undefined;
+        renderCandidates(candidates);
+        return true;
+    }
+
+    if (!restoreCurrentCandidates()) {
+        let attempts = 0;
+        startupStateTimer = setInterval(() => {
+            attempts += 1;
+            if (restoreCurrentCandidates() || attempts >= 50) {
+                clearInterval(startupStateTimer);
+                startupStateTimer = undefined;
+            }
+        }, 100);
     }
 
     // Recalculate widths after viewport changes or when the game's cards are recreated.
@@ -292,20 +328,23 @@
     window.send = async function (...args) {
         const action = args[0];
         if (action === "roll" || action === "reroll" || action === "pick") {
+            clearInterval(startupStateTimer);
+            startupStateTimer = undefined;
             latestRequest += 1;
             clearTimeout(previewTimer);
             previewRoot.hidden = true;
             toggle.hidden = true;
-            hidePreviewInfo();
+            if (action !== "reroll") hidePreviewInfo();
         }
         const requestId = latestRequest;
         const response = await originalSend.apply(this, args);
-        if ((action === "roll" || action === "reroll") && Array.isArray(response?.state)) {
+        const candidates = Array.isArray(response?.state) ? response.state : getCurrentCandidates();
+        if ((action === "roll" || action === "reroll") && Array.isArray(candidates)) {
             const delay = action === "roll" ? 3000 : 1500;
             
             // Schedule the preview rendering after a delay.
             previewTimer = setTimeout(() => {
-                if (requestId === latestRequest) renderCandidates(response.state);
+                if (requestId === latestRequest) renderCandidates(candidates);
             }, delay);
         }
         return response;
