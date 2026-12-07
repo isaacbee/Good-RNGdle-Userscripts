@@ -252,7 +252,7 @@
                     color: typeof rarityInfo?.color === "number"
                         ? `#${rarityInfo.color.toString(16).padStart(6, "0")}`
                         : "#fff",
-                    isNew: !Object.keys(data.users[data.id].badge_types_collected.ever).includes(name)
+                    isNew: data.id ? !Object.keys(data.users[data.id].badge_types_collected.ever).includes(name) : false
                 };
             }).sort((a, b) =>
                 b.rarityIndex - a.rarityIndex ||
