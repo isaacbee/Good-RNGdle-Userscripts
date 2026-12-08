@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Good RNGdle Number Preview
 // @namespace    https://prod.kr/
-// @version      1.7.0
+// @version      2.0.0
 // @description  Preview the cards' badges, EP, and rarity before choosing a number.
 // @author       isaacbee
 // @match        https://prod.kr/dle/2
