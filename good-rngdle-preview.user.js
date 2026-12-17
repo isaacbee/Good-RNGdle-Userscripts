@@ -217,13 +217,13 @@
             const rarityColor = rarityData[rarityName]?.color;
 
             // Create the heading element for the card: number with rarity color.
-            const heading = document.createElement("h2");
-            heading.textContent = `${String(candidate.number ?? "Unknown")}`;
-            if (typeof rarityColor === "number") {
-                heading.style.color = `color-mix(in oklab, #${rarityColor.toString(16).padStart(6, "0")} 85%, white)`;
-                heading.style.fontSize = "30px";
-            }
-            card.append(heading);
+            // const heading = document.createElement("h2");
+            // heading.textContent = `${String(candidate.number ?? "Unknown")}`;
+            // if (typeof rarityColor === "number") {
+            //     heading.style.color = `color-mix(in oklab, #${rarityColor.toString(16).padStart(6, "0")} 85%, white)`;
+            //     heading.style.fontSize = "30px";
+            // }
+            // card.append(heading);
 
             // Create the EP section for the card: EP value with rarity color and info about hidden rarity.
             const ep = document.createElement("p");
