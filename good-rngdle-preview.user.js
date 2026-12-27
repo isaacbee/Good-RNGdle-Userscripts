@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Good RNGdle Number Preview
 // @namespace    https://prod.kr/
-// @version      2.1.0
+// @version      2.1.1
 // @description  Preview the cards' badges, EP, and rarity before choosing a number.
 // @author       isaacbee
 // @match        https://prod.kr/dle/2
@@ -21,6 +21,7 @@
     const CARD_MARGIN = 30;
     const DEFAULT_CARD_DIMENSION = [220, 340];
     const CARD_VERTICAL_RESERVE = 160;
+    const NEW_BADGE_STAR_PATH = "M512 800l-218.688 114.944a41.6 41.6 0 0 1-60.288-43.776l41.792-243.52-176.96-172.416a41.6 41.6 0 0 1 23.04-70.912l244.48-35.52L474.688 127.36a41.6 41.6 0 0 1 74.56 0l109.376 221.504 244.48 35.52a41.6 41.6 0 0 1 23.04 70.912l-176.96 172.416 41.792 243.52a41.6 41.6 0 0 1-60.352 43.776L512 800z";
 
     const style = document.createElement("style");
     style.textContent = `
@@ -105,7 +106,34 @@
             overflow-wrap: anywhere;
             word-break: break-word;
         }
-        .grng-preview-badge-new { border: 1px solid white; }
+        .grng-preview-badge-new {
+            position: relative;
+            border: 1px solid white;
+        }
+        .grng-preview-badge-new-star {
+            position: absolute;
+            top: -0.5em;
+            left: -0.5em;
+            display: block;
+            width: 1.1em;
+            height: 1.1em;
+            fill: yellow;
+            stroke: black;
+            stroke-width: 64;
+            z-index: 1;
+            pointer-events: none;
+            animation: grng-preview-new-star-rotate 3s linear infinite;
+            animation-delay: var(--delay, 0s);
+        }
+        .grng-preview-badge-new-star svg {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+        @keyframes grng-preview-new-star-rotate {
+            from { transform: rotate(0deg); }
+            to { transform: rotate(360deg); }
+        }
         .grng-preview-badge {
             background-color: #141416;
             color: color-mix(in oklab, var(--fgcolor) 75%, white);
@@ -594,6 +622,18 @@
                     item.classList.add(`grng-preview-badge`);
                     if (badge.isNew) {
                         item.classList.add(`grng-preview-badge-new`);
+                        const star = document.createElement("span");
+                        star.className = "grng-preview-badge-new-star";
+                        star.setAttribute("aria-hidden", "true");
+                        star.style.setProperty("--delay", `${-Math.random() * 1000}ms`);
+
+                        const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+                        svg.setAttribute("viewBox", "0 0 1024 1024");
+                        const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+                        path.setAttribute("d", NEW_BADGE_STAR_PATH);
+                        svg.append(path);
+                        star.append(svg);
+                        item.append(star);
                     }
                     list.append(item);
                 }
