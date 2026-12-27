@@ -18,8 +18,15 @@
     if (window.__goodRngdlePreviewInstalled) return;
     window.__goodRngdlePreviewInstalled = true;
 
+    const CARD_MARGIN = 30;
+    const DEFAULT_CARD_DIMENSION = [220, 340];
+    const CARD_VERTICAL_RESERVE = 160;
+
     const style = document.createElement("style");
     style.textContent = `
+        html, body {
+            overflow-y: auto !important;
+        }
         #grng-preview {
             margin: 0px auto 40px;
             box-sizing: border-box;
@@ -43,6 +50,9 @@
         #grng-preview-toggle[hidden] {
             display: none !important;
         }
+        #grng-preview-toggle.grng-preview-toggle-reserved {
+            visibility: hidden;
+        }
         #grng-preview-toggle:hover {
             filter: brightness(1.2);
         }
@@ -50,8 +60,6 @@
             color: #fff;
             font: inherit;
             margin: 0 8px;
-            position: absolute;
-            top: 20px;
         }
         #grng-preview-luck[hidden] {
             display: none !important;
@@ -79,13 +87,12 @@
             flex-direction: column;
             justify-content: space-between;
         }
-        .grng-preview-card h2 {
-            margin: 0 0 6px;
-            font: inherit;
-            font-weight: bold;
-        }
         .grng-preview-card p {
             margin: 4px 0;
+        }
+        .grng-preview-badge-heading {
+            font-size: 0.8em;
+            color: #fff;
         }
         .grng-preview-card ul {
             margin: 4px 0;
@@ -101,7 +108,6 @@
         .grng-preview-badge-new { border: 1px solid white; }
         .grng-preview-badge {
             background-color: #141416;
-            border-color: none;
             color: color-mix(in oklab, var(--fgcolor) 75%, white);
             padding: 4px;
             border-radius: 4px;
@@ -122,13 +128,12 @@
         .grng-preview-card-bottom p {
             font-size: 0.6em;
             color: gray;
-            margin: 8px 4px 4px;
+            margin: 8px 0px 4px;
         }
     `;
     document.head.append(style);
-    document.documentElement.style.setProperty('overflow-y', 'auto', 'important');
-    document.body.style.setProperty('overflow-y', 'auto', 'important');
 
+    // Luck is briefly available to the client after a pull or reroll, so we store it in localStorage to persist it across page reloads.
     const luckStorageKey = "good-rngdle-preview:last-luck";
     function readStoredLuck() {
         try {
@@ -142,6 +147,27 @@
         }
     }
     let storedLuck = readStoredLuck();
+    function storeLuck(response) {
+        const luck = response?.luck;
+        if (response?.error || typeof luck !== "number" || !Number.isFinite(luck)) return;
+
+        storedLuck = luck;
+        try {
+            localStorage.setItem(luckStorageKey, String(luck));
+        } catch (error) {
+            console.error("[Good RNGdle Number Preview] Could not store luck in localStorage.", error);
+        }
+    }
+    function updateLuckDisplay() {
+        const text = storedLuck === null ? "" : `Roll Luck: ${storedLuck}`;
+        if (luckDisplay.textContent !== text) {
+            luckDisplay.textContent = text;
+        }
+        const hidden = panel.hidden || storedLuck === null;
+        if (luckDisplay.hidden !== hidden) {
+            luckDisplay.hidden = hidden;
+        }
+    }
 
     const previewRoot = document.createElement("section");
     previewRoot.id = "grng-preview";
@@ -157,6 +183,14 @@
     luckDisplay.id = "grng-preview-luck";
     luckDisplay.hidden = true;
 
+    const controlRow = document.createElement("div");
+    controlRow.className = "hlist";
+    const controlRowStartSpacer = document.createElement("div");
+    controlRowStartSpacer.className = "spacer";
+    const controlRowEndSpacer = document.createElement("div");
+    controlRowEndSpacer.className = "spacer";
+    controlRow.append(controlRowStartSpacer, toggle, luckDisplay, controlRowEndSpacer);
+
     const panel = document.createElement("div");
     panel.id = "grng-preview-panel";
     panel.hidden = true;
@@ -168,29 +202,84 @@
     let awaitingPreviewCards = false;
     let previewSuppressed = false;
     let restoreOpenPanelAfterReroll = false;
+    let previewTimer;
+    let candidateMetadataTimer;
+    let alignmentFrame;
+    let latestRequest = 0;
 
-    previewRoot.append(panel);
+    previewRoot.append(controlRow, panel);
 
-    function updateLuckDisplay() {
-        const text = storedLuck === null ? "" : `Roll Luck: ${storedLuck}`;
-        if (luckDisplay.textContent !== text) {
-            luckDisplay.textContent = text;
+    function setPreviewInfoVisible(visible) {
+        panel.hidden = !visible;
+        toggle.setAttribute("aria-expanded", String(visible));
+        toggle.textContent = visible ? "Hide info" : "Show info";
+        updateLuckDisplay();
+    }
+
+    function getCandidateEpText(candidate) {
+        const epValue = candidate?.ep;
+        const hasHiddenRarity = !(candidate?.["appearant_rarity"] == undefined || candidate?.["appearant_rarity"] == candidate?.rarity || !(candidate?.unknown));
+        const formattedEp = typeof epValue === "number" && Number.isFinite(epValue) ? new Intl.NumberFormat().format(epValue) : "∞";
+        return `${formattedEp} EP${hasHiddenRarity ? " (hidden)" : ""}`;
+    }
+
+    function updateCandidateEpText(candidates) {
+        const epElements = panel.querySelectorAll(".grng-preview-ep");
+        let metadataReady = true;
+
+        candidates.forEach((candidate, index) => {
+            const hasRarity = candidate != null &&
+                Object.prototype.hasOwnProperty.call(candidate, "appearant_rarity");
+            const hasUnknown = candidate != null &&
+                Object.prototype.hasOwnProperty.call(candidate, "unknown");
+            if (!hasRarity || !hasUnknown) {
+                metadataReady = false;
+            }
+
+            const ep = epElements[index];
+            if (!ep) return;
+            const text = getCandidateEpText(candidate);
+            if (ep.textContent !== text) ep.textContent = text;
+        });
+
+        return metadataReady;
+    }
+
+    function cancelCandidateMetadataCheck() {
+        clearTimeout(candidateMetadataTimer);
+        candidateMetadataTimer = undefined;
+    }
+
+    function watchCandidateMetadata(candidates, requestId) {
+        cancelCandidateMetadataCheck();
+        let checksRemaining = 50;
+
+        function check() {
+            if (requestId !== latestRequest || lastCandidates !== candidates || previewSuppressed) {
+                candidateMetadataTimer = undefined;
+                return;
+            }
+            if (updateCandidateEpText(candidates) || checksRemaining <= 0) {
+                candidateMetadataTimer = undefined;
+                return;
+            }
+
+            checksRemaining -= 1;
+            candidateMetadataTimer = setTimeout(check, 100);
         }
-        const hidden = panel.hidden || storedLuck === null;
-        if (luckDisplay.hidden !== hidden) {
-            luckDisplay.hidden = hidden;
-        }
+
+        check();
     }
 
     function reserveToggleSpace() {
         toggle.hidden = false;
-        toggle.style.visibility = "hidden";
+        toggle.classList.add("grng-preview-toggle-reserved");
         toggle.setAttribute("aria-hidden", "true");
         toggle.tabIndex = -1;
     }
 
     function revealToggle() {
-        toggle.style.visibility = "";
+        toggle.classList.remove("grng-preview-toggle-reserved");
         toggle.removeAttribute("aria-hidden");
         toggle.removeAttribute("tabindex");
     }
@@ -201,25 +290,12 @@
         if (!cards) return;
 
         previewRoot.hidden = false;
-        panel.hidden = true;
-        updateLuckDisplay();
         reserveToggleSpace();
-    }
-
-    // Collapse the details.
-    function hidePreviewInfo() {
-        panel.hidden = true;
-        toggle.setAttribute("aria-expanded", "false");
-        toggle.textContent = "Show info";
-        updateLuckDisplay();
     }
 
     // Toggle the numbers' details.
     toggle.addEventListener("click", () => {
-        panel.hidden = !panel.hidden;
-        toggle.setAttribute("aria-expanded", String(!panel.hidden));
-        toggle.textContent = panel.hidden ? "Show info" : "Hide info";
-        updateLuckDisplay();
+        setPreviewInfoVisible(panel.hidden);
     });
 
     function fadeToggleIn() {
@@ -286,8 +362,7 @@
     }
 
     function findRerollButton() {
-        return [...document.querySelectorAll("button")]
-            .find(button => button.textContent.trim().toLowerCase() === "change fate");
+        return [...document.querySelectorAll("button")].find(button => button.textContent.trim().toLowerCase() === "change fate");
     }
 
     // Keep the preview panel below the cards and the toggle beside Change Fate when present.
@@ -315,19 +390,23 @@
             if (luckDisplay.parentElement !== toggle.parentElement || luckDisplay.previousElementSibling !== toggle) {
                 toggle.insertAdjacentElement("afterend", luckDisplay);
             }
+            controlRow.remove();
             watchRerollFade(adjacentButton);
             if (needsPlacement && lastCandidates.length > 0 && !previewRoot.hidden) {
                 syncToggleFade(adjacentButton);
             }
         } else {
-            const needsPlacement = toggle.parentElement !== previewRoot ||
-                toggle.nextElementSibling !== luckDisplay ||
-                luckDisplay.nextElementSibling !== panel;
-            if (needsPlacement) {
-                previewRoot.insertBefore(toggle, panel);
+            if (controlRow.parentElement !== previewRoot || controlRow.nextElementSibling !== panel) {
+                previewRoot.insertBefore(controlRow, panel);
             }
-            if (luckDisplay.parentElement !== previewRoot || luckDisplay.previousElementSibling !== toggle) {
-                previewRoot.insertBefore(luckDisplay, panel);
+            const needsPlacement = toggle.parentElement !== controlRow ||
+                toggle.previousElementSibling !== controlRowStartSpacer ||
+                luckDisplay.parentElement !== controlRow ||
+                luckDisplay.previousElementSibling !== toggle ||
+                luckDisplay.nextElementSibling !== controlRowEndSpacer;
+            if (needsPlacement) {
+                controlRow.insertBefore(toggle, controlRowEndSpacer);
+                controlRow.insertBefore(luckDisplay, controlRowEndSpacer);
             }
             if (needsPlacement && lastCandidates.length > 0 && !previewRoot.hidden) {
                 fadeToggleIn();
@@ -336,52 +415,105 @@
         return true;
     }
 
-    // Match each details card's width, spacing, and horizontal position to its game card.
+    // Mirror the game's viewport-based card sizing without reading animated card bounds.
     function alignPreviewCards(candidates) {
         const cardsContainer = document.querySelector("#cards-container");
         const inner = cardsContainer?.parentElement;
         if (!inner || candidates.length === 0) return;
 
-        const cards = [...inner.querySelectorAll(".card-outer .card")];
-        if (cards.length === 0) return;
-
         const innerRect = inner.getBoundingClientRect();
-        const firstRect = cards[0].getBoundingClientRect();
-        const lastRect = cards[cards.length - 1].getBoundingClientRect();
-        if (innerRect.width === 0 || firstRect.width === 0) return;
+        if (innerRect.width === 0) return;
+
+        const dimensions = candidates.map(candidate => {
+            const dimension = candidate?.dimension;
+            if (Array.isArray(dimension) &&
+                Number.isFinite(dimension[0]) && dimension[0] > 0 &&
+                Number.isFinite(dimension[1]) && dimension[1] > 0) {
+                return dimension;
+            }
+            return DEFAULT_CARD_DIMENSION;
+        });
+        const totalWidth = dimensions.reduce(
+            (total, [width]) => total + width,
+            CARD_MARGIN * dimensions.length
+        );
+        const maxHeight = Math.max(...dimensions.map(([, height]) => height));
+        const scale = Math.min(
+            1,
+            document.body.clientWidth / totalWidth,
+            (document.body.clientHeight - CARD_VERTICAL_RESERVE) / maxHeight
+        );
+        const scaledTotalWidth = totalWidth * scale;
+        const scaledMargin = CARD_MARGIN * scale;
+        const rowCenter = innerRect.left + innerRect.width / 2;
+        const firstCardLeft = rowCenter - scaledTotalWidth / 2 + scaledMargin / 2;
+        const lastCardRight = rowCenter + scaledTotalWidth / 2 - scaledMargin / 2;
 
         previewRoot.style.width = `${innerRect.width}px`;
         previewRoot.style.transform = "none";
         const previewLeft = previewRoot.getBoundingClientRect().left;
         previewRoot.style.transform = `translateX(${innerRect.left - previewLeft}px)`;
-        panel.style.paddingLeft = `${Math.max(0, firstRect.left - innerRect.left)}px`;
-        panel.style.paddingRight = `${Math.max(0, innerRect.right - lastRect.right)}px`;
-        panel.style.columnGap = "0";
-
+        panel.style.paddingLeft = `${Math.max(0, firstCardLeft - innerRect.left)}px`;
+        panel.style.paddingRight = `${Math.max(0, innerRect.right - lastCardRight)}px`;
         const previewCards = [...panel.querySelectorAll(".grng-preview-card")];
-        cards.forEach((gameCard, index) => {
-            const rect = gameCard.getBoundingClientRect();
-            const nextRect = cards[index + 1]?.getBoundingClientRect();
-            const gap = nextRect ? Math.max(0, nextRect.left - rect.right) : 0;
+        dimensions.forEach(([width], index) => {
             const previewCard = previewCards[index];
             if (!previewCard) return;
-            previewCard.style.width = `${rect.width}px`;
-            previewCard.style.flex = `0 0 ${rect.width}px`;
+            const scaledWidth = width * scale;
+            const gap = index < dimensions.length - 1 ? scaledMargin : 0;
+            previewCard.style.width = `${scaledWidth}px`;
+            previewCard.style.flex = `0 0 ${scaledWidth}px`;
             previewCard.style.marginRight = `${gap}px`;
             const badgeList = previewCard.querySelector("ul");
             if (badgeList) {
-                const fontSize = Math.min(14, Math.max(8, rect.width * 0.070));
+                const fontSize = Math.min(14, Math.max(8, scaledWidth * 0.070));
                 badgeList.style.fontSize = `${fontSize}px`;
             }
         });
     }
 
+    function schedulePreviewAlignment() {
+        if (alignmentFrame !== undefined) return;
+        alignmentFrame = requestAnimationFrame(() => {
+            alignmentFrame = undefined;
+            alignPreviewCards(lastCandidates);
+        });
+    }
+
+    function scheduleVisiblePreviewAlignment() {
+        if (previewRoot.hidden || awaitingPreviewCards || lastCandidates.length === 0) return;
+        schedulePreviewAlignment();
+    }
+
+    function cancelScheduledPreviewAlignment() {
+        if (alignmentFrame !== undefined) {
+            cancelAnimationFrame(alignmentFrame);
+            alignmentFrame = undefined;
+        }
+    }
+
+    function mutationContainsSelector(records, selector) {
+        return records.some(record => {
+            const nodes = [...record.addedNodes, ...record.removedNodes];
+            return nodes.some(node =>
+                node instanceof Element && (node.matches(selector) || node.querySelector(selector))
+            );
+        });
+    }
+
+    function isPreviewStructureMutation(records) {
+        return records.some(record =>
+            record.target instanceof Element && record.target.id === "reroll-button"
+        ) || mutationContainsSelector(records, "#layer-main, #cards-container, .card-outer, #reroll-button");
+    }
+
     // Build the preview cards from card data.
-    function renderCandidates(candidates) {
+    function renderCandidates(candidates, requestId = latestRequest) {
+        cancelCandidateMetadataCheck();
         lastCandidates = candidates;
         awaitingPreviewCards = false;
         previewSuppressed = false;
-        console.log(`[Good RNGdle Number Preview] Rendering candidates:`, candidates);
+        console.debug(`[Good RNGdle Number Preview] Rendering candidates:`, candidates);
         panel.replaceChildren();
 
         candidates.forEach((candidate, index) => {
@@ -401,10 +533,15 @@
 
             // Create the EP section for the card: EP value with rarity color and info about hidden rarity.
             const ep = document.createElement("p");
-            const epValue = candidate.ep;
-            ep.textContent = `${typeof epValue === "number" && Number.isFinite(epValue)
-                ? new Intl.NumberFormat().format(epValue)
-                : "∞"} EP${!(candidate.appearant_rarity == null || candidate.appearant_rarity == candidate.rarity) ? " (hidden)" : ""}`;
+            ep.className = "grng-preview-ep";
+            ep.textContent = getCandidateEpText(candidate);
+            console.debug(JSON.stringify({
+                number: candidate?.number,
+                appearant_rarity: candidate?.appearant_rarity ?? "<undefined>",
+                unknown: candidate?.unknown ?? "<undefined>",
+                rarity: candidate?.rarity ?? "<undefined>",
+                keys: Object.keys(candidate ?? {})
+            }));
             if (typeof rarityColor === "number") {
                 ep.style.color = `color-mix(in oklab, #${rarityColor.toString(16).padStart(6, "0")} 75%, white)`;
             }
@@ -433,7 +570,7 @@
                 b.eep - a.eep ||
                 a.name.localeCompare(b.name)
             );
-            console.log(`[Good RNGdle Number Preview] Badges for number ${candidate.number}:`, badges);
+            console.debug(`[Good RNGdle Number Preview] Badges for number ${candidate.number}:`, badges);
             const badgeHeading = document.createElement("p");
             const newBadgeCount = badges.filter(b => b.isNew).length;
             if (newBadgeCount > 0) {
@@ -441,8 +578,7 @@
             } else {
                 badgeHeading.textContent = `${badges.length} Badges:`;
             }
-            badgeHeading.style.fontSize = "0.8em";
-            badgeHeading.style.color = "#fff";
+            badgeHeading.className = "grng-preview-badge-heading";
             topSection.append(badgeHeading);
 
             if (badges.length === 0) {
@@ -480,12 +616,9 @@
         });
 
         if (restoreOpenPanelAfterReroll && candidates.length > 0) {
-            panel.hidden = false;
-            toggle.setAttribute("aria-expanded", "true");
-            toggle.textContent = "Hide info";
-            updateLuckDisplay();
+            setPreviewInfoVisible(true);
         } else {
-            hidePreviewInfo();
+            setPreviewInfoVisible(false);
         }
         restoreOpenPanelAfterReroll = false;
 
@@ -502,12 +635,14 @@
         } else {
             fadeToggleIn();
         }
-        alignPreviewCards(candidates);
+        cancelScheduledPreviewAlignment();
+        if (candidates.length > 0) alignPreviewCards(candidates);
+        watchCandidateMetadata(candidates, requestId);
     }
 
     function getCurrentCandidates() {
         if (typeof state !== "undefined" && state != null && Array.isArray(state.cards)) {
-            console.log(`[Good RNGdle Number Preview] Retrieved current candidates from state:`, state.cards);
+            console.debug(`[Good RNGdle Number Preview] Retrieved current candidates from state:`, state.cards);
             return state.cards;
         }
         return null;
@@ -515,7 +650,10 @@
 
     let startupStateTimer;
     function restoreCurrentCandidates() {
+        const cardsRow = document.querySelector("#cards-container")?.parentElement;
+        if (!cardsRow || cardsRow.getBoundingClientRect().width === 0) return false;
         const candidates = getCurrentCandidates();
+        console.debug(`[Good RNGdle Number Preview] Restoring current candidates:`, candidates);
         if (!candidates?.length) return false;
         clearInterval(startupStateTimer);
         startupStateTimer = undefined;
@@ -534,12 +672,13 @@
         }, 100);
     }
 
-    // Recalculate widths after viewport changes or when the game's cards are recreated.
-    window.addEventListener("resize", () => alignPreviewCards(lastCandidates));
-    const layoutObserver = new MutationObserver(() => {
+    // Recalculate only for viewport changes; card geometry comes from the roll data.
+    window.addEventListener("resize", scheduleVisiblePreviewAlignment);
+    const layoutObserver = new MutationObserver(records => {
+        if (!isPreviewStructureMutation(records)) return;
+
         installPreviewUI();
         reservePreviewSpace();
-        alignPreviewCards(lastCandidates);
     });
     layoutObserver.observe(document.documentElement, { childList: true, subtree: true });
     installPreviewUI();
@@ -550,22 +689,6 @@
         return;
     }
 
-    let previewTimer;
-    let latestRequest = 0;
-
-    function storeLuck(response) {
-        const luck = response?.luck;
-        if (response?.error || typeof luck !== "number" || !Number.isFinite(luck)) return;
-
-        storedLuck = luck;
-        try {
-            localStorage.setItem(luckStorageKey, String(luck));
-        } catch (error) {
-            console.error("[Good RNGdle Number Preview] Could not store luck in localStorage.", error);
-        }
-        updateLuckDisplay();
-    }
-
     // Hide the preview before the card's inline click handler starts its animation.
     document.addEventListener("click", event => {
         const target = event.target;
@@ -574,39 +697,39 @@
             return;
         }
         latestRequest += 1;
+        cancelCandidateMetadataCheck();
+        cancelScheduledPreviewAlignment();
         awaitingPreviewCards = false;
         previewSuppressed = true;
         restoreOpenPanelAfterReroll = false;
         clearTimeout(previewTimer);
         previewRoot.hidden = true;
         toggle.hidden = true;
-        hidePreviewInfo();
+        setPreviewInfoVisible(false);
     }, true);
 
     // Observe the game's existing roll responses.
     window.send = async function (...args) {
         const action = args[0];
-        console.log(`[Good RNGdle Number Preview] Intercepted send() with action: ${action}`);
+        console.debug(`[Good RNGdle Number Preview] Intercepted send() with action: ${action}`);
         if (action === "pull" || action === "reroll" || action === "select") {
             clearInterval(startupStateTimer);
             startupStateTimer = undefined;
             latestRequest += 1;
+            cancelCandidateMetadataCheck();
+            cancelScheduledPreviewAlignment();
             awaitingPreviewCards = false;
             previewSuppressed = action === "select";
             clearTimeout(previewTimer);
             previewRoot.hidden = true;
             toggle.hidden = true;
             restoreOpenPanelAfterReroll = action === "reroll" && !panel.hidden;
-            if (action === "reroll") {
-                panel.hidden = true;
-                updateLuckDisplay();
-            }
-            else hidePreviewInfo();
+            setPreviewInfoVisible(false);
         }
         const requestId = latestRequest;
         const response = await originalSend.apply(this, args);
 
-        console.log(`[Good RNGdle Number Preview] Received response from original send():`, response);
+        console.debug(`[Good RNGdle Number Preview] Received response from original send():`, response);
         /*
         example response structure:
         {"status": "success","hidden_badges": {},"hidden_rarities": {},"unknown_cards": {},"luck": 3,"state": {"config": {"enchant": null,"ascension": 0},"cards": [...]}}
@@ -615,15 +738,16 @@
         if ((action === "pull" || action === "reroll") && requestId === latestRequest) {
             storeLuck(response);
             const candidates = Array.isArray(response?.state?.cards) ? response.state.cards : null;
-            console.log(`[Good RNGdle Number Preview] Current candidates from response:`, candidates);
+            console.debug(`[Good RNGdle Number Preview] Current candidates from response:`, candidates);
             if (candidates) {
                 awaitingPreviewCards = true;
                 previewSuppressed = false;
+                reservePreviewSpace();
                 const delay = action === "pull" ? 1000 : 500;
 
                 // Schedule the preview rendering after a delay.
                 previewTimer = setTimeout(() => {
-                    if (requestId === latestRequest) renderCandidates(candidates);
+                    if (requestId === latestRequest) renderCandidates(candidates, requestId);
                 }, delay);
             }
         }
