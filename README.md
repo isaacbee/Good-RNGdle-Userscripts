@@ -4,7 +4,7 @@ A collection of tools for [Good RNGdle](https://prod.kr/dle/2)
 
 ## Getting Started
 
-### Installing
+### Installing (Tampermonkey)
 
 * Install [Tampermonkey](https://www.tampermonkey.net/) on your preferred browser. You might need to ["Allow User Scripts" in the extension's settings](https://www.tampermonkey.net/faq.php?locale=en&q=Q209) if you use Edge/Chrome.
 * Open the javascript file you want to download in github (i.e. [Good RNGdle Number Preview](https://github.com/isaacbee/Good-RNGdle-Userscripts/blob/main/good-rngdle-preview.user.js))
@@ -15,8 +15,9 @@ A collection of tools for [Good RNGdle](https://prod.kr/dle/2)
 
 ## Userscripts
 
-* Good RNGdle Number Preview: Show additional information about each number before selecting. Shows rarity (even if hidden!), EP, and badges. 
-<img width="827" height="748" alt="image" src="https://github.com/user-attachments/assets/4b5dc46e-cf16-4295-8259-d27c76a6f4bb" />
+* **Good RNGdle Number Preview**: Show additional information about each number before selecting. Shows the rarity color (even if hidden!), EP, badges, and timestamp from the roll. I am also testing out storing the roll's luck.
+<img width="771" height="721" alt="image" src="https://github.com/user-attachments/assets/bbe51608-4812-4783-8aee-ff1fc1524743" />
+
 
 ## License
 
